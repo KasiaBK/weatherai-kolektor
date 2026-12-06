@@ -1,0 +1,51 @@
+name: Kolektor danych
+
+# Jedno uruchomienie działa ok. 5 h 40 min i co 10 minut odpytuje źródła w pętli,
+# więc opóźnienia harmonogramu GitHuba nie powodują luk w danych 10-minutowych.
+# Harmonogram co godzinę + concurrency z kolejką sprawia, że następne uruchomienie
+# czeka w kolejce i startuje od razu po zakończeniu poprzedniego.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kolektor
+  cancel-in-progress: false
+
+jobs:
+  zbieraj:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pętla zbierania (ok. 5 h 40 min)
+        run: |
+          git config user.name  "weatherai-kolektor"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          end=$(( $(date +%s) + 340*60 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            python collector/collect.py || echo "collect.py zakończył się błędem"
+            git add data
+            if ! git diff --cached --quiet; then
+              git commit -q -m "dane $(date -u +%Y-%m-%dT%H:%MZ)"
+              for i in 1 2 3; do
+                git pull -q --rebase && git push -q && break
+                sleep 10
+              done
+            fi
+            # następne odpytanie o xx:05, xx:15, xx:25... (IMGW publikuje pomiar z kilkuminutowym opóźnieniem)
+            now=$(date +%s)
+            next=$(( (now / 600 + 1) * 600 + 300 ))
+            [ $(( next - now )) -gt 600 ] && next=$(( next - 600 ))
+            [ "$next" -ge "$end" ] && break
+            sleep $(( next - now ))
+          done
