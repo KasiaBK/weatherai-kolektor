@@ -1,0 +1,43 @@
+name: Etap 1b – zbiór godzinowy
+
+# Uruchamiany ręcznie (Actions → Etap 1b – zbiór godzinowy → Run workflow).
+# Wymaga wyników Etapu 1 (history/) w repo.
+# Pobiera telemetrię 10-min IMGW (datastore) od 01.2024 dla wszystkich stacji SYNOP,
+# brakujące prognozy Open-Meteo Previous Runs (ICON, ECMWF) i buduje
+# history/zbior_1h_lead24.csv.gz oraz raport history/raport_etap1b.md.
+# Trwa ok. 1,5–3 h (duże archiwa IMGW i pauzy wymagane przez limity Open-Meteo).
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: etap1b
+  cancel-in-progress: false
+
+jobs:
+  zbior:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Budowa zbioru godzinowego
+        run: python etap1b/build_hourly.py
+
+      - name: Zapis wyników w repo
+        if: always()
+        run: |
+          git config user.name  "weatherai-kolektor"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add history
+          git commit -q -m "Etap 1b: zbiór godzinowy $(date -u +%Y-%m-%d)" || exit 0
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase && git push -q && break
+            sleep 15
+          done
