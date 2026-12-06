@@ -1,0 +1,40 @@
+name: Etap 1 – zbiór historyczny
+
+# Uruchamiany ręcznie (Actions → Etap 1 – zbiór historyczny → Run workflow).
+# Pobiera archiwum SYNOP IMGW i prognozy Open-Meteo Previous Runs od 01.2024,
+# buduje history/zbior_6h.csv.gz i raport history/raport_etap1.md, po czym commituje wynik.
+# Trwa ok. 15–25 min (pauzy między zapytaniami, żeby nie przekroczyć limitów Open-Meteo).
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: etap1
+  cancel-in-progress: false
+
+jobs:
+  zbior:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Budowa zbioru historycznego
+        run: python etap1/build_history.py
+
+      - name: Zapis wyników w repo
+        run: |
+          git config user.name  "weatherai-kolektor"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add history
+          git commit -q -m "Etap 1: zbiór historyczny $(date -u +%Y-%m-%d)" || exit 0
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase && git push -q && break
+            sleep 15
+          done
