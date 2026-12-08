@@ -1,0 +1,44 @@
+name: Etap 2 – pierwsze modele
+
+# Uruchamiany ręcznie (Actions → Etap 2 – pierwsze modele → Run workflow).
+# Wymaga wyników Etapów 1b i 1c w history/. Trenuje linie bazowe, SARIMAX i XGBoost
+# dla godzinowego natężenia opadu (wyprzedzenie 24 h) i zapisuje wyniki w wyniki/.
+# Trwa ok. 15–30 min.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: etap2
+  cancel-in-progress: false
+
+jobs:
+  modele:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalacja bibliotek
+        run: pip install -r modele/requirements.txt
+
+      - name: Trening i ocena modeli
+        run: python modele/etap2_modele.py
+
+      - name: Zapis wyników w repo
+        if: always()
+        run: |
+          git config user.name  "weatherai-kolektor"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add wyniki || exit 0
+          git commit -q -m "Etap 2: pierwsze modele $(date -u +%Y-%m-%d)" || exit 0
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase && git push -q && break
+            sleep 15
+          done

@@ -2,8 +2,9 @@ name: Kolektor danych
 
 # Jedno uruchomienie działa ok. 5 h 40 min i co 10 minut odpytuje źródła w pętli,
 # więc opóźnienia harmonogramu GitHuba nie powodują luk w danych 10-minutowych.
-# Harmonogram co godzinę + concurrency z kolejką sprawia, że następne uruchomienie
-# czeka w kolejce i startuje od razu po zakończeniu poprzedniego.
+# Ok. 15 min przed końcem pętla sama zleca następne uruchomienie (workflow_dispatch),
+# które czeka w kolejce (concurrency) i startuje od razu po zakończeniu bieżącego.
+# Harmonogram co godzinę jest tylko zabezpieczeniem: GitHub potrafi go opóźniać o wiele godzin.
 on:
   schedule:
     - cron: "17 * * * *"
@@ -11,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: kolektor
@@ -28,10 +30,13 @@ jobs:
           python-version: "3.12"
 
       - name: Pętla zbierania (ok. 5 h 40 min)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name  "weatherai-kolektor"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           end=$(( $(date +%s) + 340*60 ))
+          zlecono=0
           while [ "$(date +%s)" -lt "$end" ]; do
             python collector/collect.py || echo "collect.py zakończył się błędem"
             git add data
@@ -41,6 +46,10 @@ jobs:
                 git pull -q --rebase && git push -q && break
                 sleep 10
               done
+            fi
+            # ok. 15 min przed końcem: zlecenie następnego uruchomienia (sztafeta bez przerw)
+            if [ "$zlecono" -eq 0 ] && [ $(( end - $(date +%s) )) -lt 900 ]; then
+              gh workflow run kolektor.yml --ref "${GITHUB_REF_NAME}" && zlecono=1 || echo "nie udało się zlecić następnego uruchomienia"
             fi
             # następne odpytanie o xx:05, xx:15, xx:25... (IMGW publikuje pomiar z kilkuminutowym opóźnieniem)
             now=$(date +%s)
