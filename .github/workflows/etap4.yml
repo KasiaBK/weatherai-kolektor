@@ -1,0 +1,83 @@
+name: Etap 4 - LSTM i TimesFM
+
+# LSTM i TimesFM liczą się równolegle (każdy na osobnym serwerze), potem raport porównuje je z Etapami 2–3
+# i zapisuje wyniki w folderze wyniki/.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  lstm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalacja (PyTorch w wersji na procesor)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r modele/requirements.txt
+      - name: LSTM
+        run: python modele/etap4_modele.py lstm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pred-lstm
+          path: wyniki/etap4_pred_lstm.csv.gz
+
+  timesfm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalacja (PyTorch w wersji na procesor, TimesFM 3.0)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r modele/requirements.txt "timesfm[torch]==3.0.2"
+      - name: TimesFM
+        env:
+          WEATHERAI_TIMESFM_MINUT: "290"
+          HF_HUB_DISABLE_TELEMETRY: "1"
+        run: python modele/etap4_modele.py timesfm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pred-timesfm
+          path: wyniki/etap4_pred_timesfm.csv.gz
+
+  raport:
+    needs: [lstm, timesfm]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r modele/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          path: wyniki
+          merge-multiple: true
+        continue-on-error: true
+      - name: Raport
+        run: python modele/etap4_modele.py raport
+      - name: Zapis wyników
+        run: |
+          git config user.name  "weatherai-kolektor"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git fetch -q origin "${GITHUB_REF_NAME}"
+            git reset -q --mixed FETCH_HEAD
+            git add wyniki
+            git diff --cached --quiet && break
+            git commit -q -m "Etap 4: wyniki LSTM i TimesFM"
+            git push -q origin HEAD:"${GITHUB_REF_NAME}" && break
+            sleep 15
+          done
