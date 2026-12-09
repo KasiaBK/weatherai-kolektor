@@ -32,24 +32,28 @@ jobs:
       - name: Pętla zbierania (ok. 5 h 40 min)
         env:
           GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: "0"
         run: |
           git config user.name  "weatherai-kolektor"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           end=$(( $(date +%s) + 340*60 ))
           zlecono=0
           while [ "$(date +%s)" -lt "$end" ]; do
-            python collector/collect.py || echo "collect.py zakończył się błędem"
-            git add data
-            if ! git diff --cached --quiet; then
+            timeout 300 python collector/collect.py || echo "collect.py zakończył się błędem lub przekroczył 5 min"
+            # zapis bez scalania: indeks ustawiamy na stan zdalny, dodajemy tylko data/ i wypychamy.
+            # Nie ma rebase ani merge, więc nie ma konfliktów ani zawieszonego stanu repozytorium.
+            for i in 1 2 3; do
+              timeout 120 git fetch -q origin "${GITHUB_REF_NAME}" || { sleep 10; continue; }
+              git reset -q --mixed FETCH_HEAD
+              git add -A data
+              git diff --cached --quiet && break
               git commit -q -m "dane $(date -u +%Y-%m-%dT%H:%MZ)"
-              for i in 1 2 3; do
-                git pull -q --rebase && git push -q && break
-                sleep 10
-              done
-            fi
+              timeout 120 git push -q origin HEAD:"${GITHUB_REF_NAME}" && break
+              sleep 10
+            done
             # ok. 15 min przed końcem: zlecenie następnego uruchomienia (sztafeta bez przerw)
             if [ "$zlecono" -eq 0 ] && [ $(( end - $(date +%s) )) -lt 900 ]; then
-              gh workflow run kolektor.yml --ref "${GITHUB_REF_NAME}" && zlecono=1 || echo "nie udało się zlecić następnego uruchomienia"
+              timeout 60 gh workflow run kolektor.yml --ref "${GITHUB_REF_NAME}" && zlecono=1 || echo "nie udało się zlecić następnego uruchomienia"
             fi
             # następne odpytanie o xx:05, xx:15, xx:25... (IMGW publikuje pomiar z kilkuminutowym opóźnieniem)
             now=$(date +%s)
