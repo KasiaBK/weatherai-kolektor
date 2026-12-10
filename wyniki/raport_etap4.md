@@ -1,6 +1,6 @@
 # Etap 4 – LSTM i TimesFM: raport
 
-Wygenerowano 2026-12-09 23:58 UTC. Dane, podział i metryki jak w Etapach 2–3; zbiór testowy 01–10.2026, 390167 godzin ze wszystkich 54 stacji (walidacja: 235840 godzin).
+Wygenerowano 2026-12-10 00:00 UTC. Dane, podział i metryki jak w Etapach 2–3; zbiór testowy 01–10.2026, 390167 godzin ze wszystkich 54 stacji (walidacja: 235840 godzin).
 
 ## 1. Opad godzinowy z wyprzedzeniem 24 h
 
