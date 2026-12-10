@@ -42,6 +42,7 @@ WIN = 12  # godzin przed i po godzinie docelowej w sekwencji LSTM
 NWP = ["icon_mm", "ecmwf_mm", "gfs_mm", "ukmo_mm"]
 DECILES = np.arange(1, 10) / 10
 SEED = 42
+MAX_MMH = 150.0  # fizyczny górny limit natężenia (maks. w danych 88,3 mm/h); ucina wybuchy decyli TimesFM
 
 
 def prepare() -> pd.DataFrame:
@@ -100,7 +101,7 @@ def run_lstm() -> None:
     stat_cols = []
     st = pd.DataFrame(index=df.index)
     for c in ("lat", "lon", "wysokosc_npm"):
-        st[c] = (df[c] - df[c].mean()) / df[c].std()
+        st[c] = ((df[c] - df[c].mean()) / df[c].std()).fillna(0)  # np. brak wysokości stacji Kwidzyn
     st["dzien_sin"], st["dzien_cos"] = df["dzien_sin"], df["dzien_cos"]
     for c in ("obs_lag48", "obs_lag48_suma24"):
         st[c] = np.log1p(df[c].fillna(0).clip(lower=0))
@@ -110,6 +111,7 @@ def run_lstm() -> None:
         st[c] = ((v - v.mean()) / v.std()).fillna(0)
     stat_cols = list(st.columns)
     Z = st.to_numpy(np.float32)
+    assert np.isfinite(Z).all() and np.isfinite(S).all(), "NaN w cechach LSTM"
     codes = {c: i for i, c in enumerate(sorted(df["kod_stacji"].unique()))}
     sid = df["kod_stacji"].map(codes).to_numpy(np.int64)
 
@@ -197,6 +199,8 @@ def run_lstm() -> None:
                 gr["lr"] *= 0.5
             if bad >= 3:
                 break
+    if best_state is None:
+        raise SystemExit("LSTM: strata walidacji nie jest skończona (NaN) – sprawdź dane wejściowe")
     net.load_state_dict(best_state)
     net.eval()
 
@@ -223,6 +227,11 @@ def run_timesfm() -> None:
     import torch
     from timesfm3 import TimesFM3Forecaster
 
+    gotowe = OUT / "etap4_pred_timesfm.csv.gz"
+    if gotowe.exists() and os.environ.get("WEATHERAI_TIMESFM_PONOWNIE") != "1":
+        log(f"TimesFM: prognozy już są w repo ({gotowe.name}) – pomijam liczenie "
+            "(WEATHERAI_TIMESFM_PONOWNIE=1 wymusza ponowne)")
+        return
     budget_min = float(os.environ.get("WEATHERAI_TIMESFM_MINUT", "290"))
     t_start = time.time()
     torch.set_num_threads(max(1, os.cpu_count() or 1))
@@ -266,7 +275,7 @@ def run_timesfm() -> None:
             outs = model.predict_batch(ctxs, horizon=48, past_future_covariates=pf, return_quantiles=True,
                                        use_symmetric_averaging=False, make_positive=True)
             for (code, d, _), o in zip(chunk, outs):
-                q = np.expm1(np.clip(o.quantiles[24:48], 0, None))  # (24, 9) w mm/h
+                q = np.expm1(np.clip(o.quantiles[24:48], 0, np.log1p(MAX_MMH)))  # (24, 9) w mm/h
                 for hh in range(24):
                     rows.append((code, (d + pd.Timedelta(hours=hh)).strftime("%Y-%m-%dT%H:%MZ"), *q[hh]))
         return rows
@@ -338,6 +347,8 @@ def run_raport() -> None:
         p = OUT / f"etap4_pred_{name}.csv.gz"
         if p.exists():
             df = df.merge(pd.read_csv(p, dtype={"kod_stacji": str}), on=keys, how="left")
+            qc = [c for c in df.columns if c.startswith(("tfm_", "lstm_q"))]
+            df[qc] = df[qc].clip(lower=0, upper=MAX_MMH)
             have[name] = True
             log(f"wczytano {p.name}")
         else:
